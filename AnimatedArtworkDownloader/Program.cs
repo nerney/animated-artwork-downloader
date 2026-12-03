@@ -25,6 +25,7 @@ builder.Services.AddOptions<SyncConfig>()
 
 builder.Services.AddHttpClient();
 builder.Services.AddSingleton<LibraryScanner>();
+builder.Services.AddSingleton<FileScanQueue>();
 builder.Services.AddSingleton<ArtworkApiClient>();
 builder.Services.AddSingleton<IAnimatedCoverConverter, FfmpegAnimatedCoverConverter>();
 builder.Services.AddSingleton<INegativeCoverCache, FileNegativeCoverCache>();

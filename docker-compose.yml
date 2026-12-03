@@ -14,7 +14,7 @@ services:
 
   animated-artwork-downloader:
     container_name: animated-artwork-downloader
-    image: ghcr.io/m8tec/animated-artwork-downloader:latest
+    image: ghcr.io/nerney/animated-artwork-downloader:latest
     depends_on:
       - animated-artworks
     environment:

@@ -7,6 +7,7 @@ namespace AnimatedArtworkDownloader;
 public class Worker(
     ILogger<Worker> logger,
     LibraryScanner scanner,
+    FileScanQueue scanQueue,
     CoverSyncOrchestrator coverSyncOrchestrator,
     IOptions<SyncConfig> config,
     ArtworkApiClient artworkApiClient) : BackgroundService
@@ -21,16 +22,35 @@ public class Worker(
             try
             {
                 logger.LogInformation("Starting library sync run...");
-                var albumsWithoutCover = scanner.ScanLibrary().ToList();
+                var queue = scanQueue.Load(config.Value);
+                if (queue == null)
+                {
+                    var albumsWithoutCover = scanner.ScanLibrary().ToList();
+                    queue = scanQueue.Create(albumsWithoutCover, config.Value);
+                    scanQueue.Save(queue, config.Value.LibraryPath);
+                    logger.LogInformation("Saved a library queue with {Count} albums.", albumsWithoutCover.Count);
+                }
 
-                logger.LogInformation("Found {Count} albums missing an animated cover.", albumsWithoutCover.Count);
+                logger.LogInformation("Found {Count} albums missing an animated cover.", queue.Albums.Count);
                 
-                foreach (var album in albumsWithoutCover)
+                foreach (var album in queue.Albums)
                 {
                     logger.LogDebug("Needs Cover: {Artist} - {Album} ({Path}), missing {Variants}", album.ArtistName, album.AlbumName, album.Path, string.Join(", ", album.MissingVariants));
                 }
 
-                await coverSyncOrchestrator.ProcessMissingCoversAsync(albumsWithoutCover, stoppingToken);
+                await coverSyncOrchestrator.ProcessMissingCoversAsync(
+                    queue.Albums,
+                    stoppingToken,
+                    queue.NextAlbumIndex,
+                    processedCount =>
+                    {
+                        queue.NextAlbumIndex = processedCount;
+                        scanQueue.Save(queue, config.Value.LibraryPath);
+                        return Task.CompletedTask;
+                    });
+
+                scanQueue.Delete(config.Value.LibraryPath);
+                logger.LogInformation("Completed library queue and removed its checkpoint.");
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

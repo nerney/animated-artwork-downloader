@@ -11,57 +11,70 @@ public class CoverSyncOrchestrator(
     IOptions<SyncConfig> config,
     ILogger<CoverSyncOrchestrator> logger)
 {
-    public async Task ProcessMissingCoversAsync(IEnumerable<AlbumDirectory> albumsWithoutCover, CancellationToken cancellationToken)
+    public async Task ProcessMissingCoversAsync(
+        IEnumerable<AlbumDirectory> albumsWithoutCover,
+        CancellationToken cancellationToken,
+        int startingIndex = 0,
+        Func<int, Task>? onAlbumProcessed = null)
     {
         var createdCount = 0;
-        var processedCount = 0;
-
         var albumDirectories = albumsWithoutCover as AlbumDirectory[] ?? albumsWithoutCover.ToArray();
-        foreach (var album in albumDirectories)
+        startingIndex = Math.Clamp(startingIndex, 0, albumDirectories.Length);
+        var processedCount = startingIndex;
+
+        foreach (var album in albumDirectories.Skip(startingIndex))
         {
             processedCount++;
-
             cancellationToken.ThrowIfCancellationRequested();
 
             var variantsToSearch = album.MissingVariants
+                .Where(v => !File.Exists(Path.Combine(album.Path, config.Value.GetOutputFileName(v))))
                 .Where(v => !negativeCoverCache.IsCachedAsMissing(album, v))
                 .ToArray();
 
             if (variantsToSearch.Length == 0)
             {
-                logger.LogDebug("Skipping {Artist} - {Album}: present in negative cache.", album.ArtistName, album.AlbumName);
-                continue;
+                logger.LogDebug("Skipping {Artist} - {Album}: no missing artwork variants remain.", album.ArtistName, album.AlbumName);
             }
-
-            logger.LogInformation("[{current}/{total}] Searching animated cover for {Artist} - {Album}", processedCount, albumDirectories.Length, album.ArtistName, album.AlbumName);
-
-            ArtworkSearchResult searchResult;
-            try
+            else
             {
-                searchResult = await artworkApiClient.SearchAnimatedCoverAsync(album.ArtistName, album.AlbumName, cancellationToken);
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Artwork API call failed for {Artist} - {Album}", album.ArtistName, album.AlbumName);
-                continue;
-            }
+                logger.LogInformation("[{current}/{total}] Searching animated cover for {Artist} - {Album}", processedCount, albumDirectories.Length, album.ArtistName, album.AlbumName);
 
-            foreach (var variant in variantsToSearch)
-            {
-                if (!searchResult.PlaylistUrls.TryGetValue(variant, out var playlistUrl))
+                ArtworkSearchResult? searchResult = null;
+                try
                 {
-                    negativeCoverCache.StoreMissingCover(album, variant, searchResult.Reason ?? "No animated cover returned");
-                    logger.LogInformation("No {Variant} animated cover for {Artist} - {Album}. Cached as negative result.", variant, album.ArtistName, album.AlbumName);
-                    continue;
+                    searchResult = await artworkApiClient.SearchAnimatedCoverAsync(album.ArtistName, album.AlbumName, cancellationToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogWarning(ex, "Artwork API call failed for {Artist} - {Album}", album.ArtistName, album.AlbumName);
                 }
 
-                if (await TryCreateCoverAsync(album, variant, playlistUrl, cancellationToken))
+                if (searchResult != null)
                 {
-                    createdCount++;
+                    foreach (var variant in variantsToSearch)
+                    {
+                        if (!searchResult.PlaylistUrls.TryGetValue(variant, out var playlistUrl))
+                        {
+                            negativeCoverCache.StoreMissingCover(album, variant, searchResult.Reason ?? "No animated cover returned");
+                            logger.LogInformation("No {Variant} animated cover for {Artist} - {Album}. Cached as negative result.", variant, album.ArtistName, album.AlbumName);
+                            continue;
+                        }
+
+                        if (await TryCreateCoverAsync(album, variant, playlistUrl, cancellationToken))
+                        {
+                            createdCount++;
+                        }
+                    }
+
+                    await DelayBetweenRequestsAsync(cancellationToken);
                 }
             }
 
-            await DelayBetweenRequestsAsync(cancellationToken);
+            if (onAlbumProcessed != null)
+            {
+                await onAlbumProcessed(processedCount);
+            }
         }
 
         logger.LogInformation("Cover processing completed. Created {Count} animated cover{Plural}.", createdCount, createdCount != 1 ? "s" : "");

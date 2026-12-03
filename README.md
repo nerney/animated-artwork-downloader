@@ -17,12 +17,13 @@ The downloaded artworks are saved as `cover.webp` (square) and/or `cover-tall.we
 - Configurable WebP quality for artwork conversion
 - Configurable rescan interval for periodic library scans
 - Configurable output file name for the animated covers
+- Resumes an interrupted library sync from a saved JSON queue
 
 ## Getting Started (Docker)
 
 ```bash
 # Clone the repository
-git clone https://github.com/m8tec/animated-artwork-downloader.git
+git clone https://github.com/nerney/animated-artwork-downloader.git
 cd animated-artwork-downloader
 
 # Configure
@@ -52,6 +53,7 @@ This will start two containers: the downloader and the API. The downloader will 
 2. For each album folder, it extracts the artist and album name from the metadata of a music file.
 3. It queries the API for an animated artwork matching the artist and album.
 4. If an artwork is found, it downloads the MP4 file, converts it to WebP format using ffmpeg, and saves it as `cover.webp` or `cover-tall.webp` (or the configured file names) in the album folder.
+5. After scanning, the downloader saves the pending albums in `LIBRARY_PATH/.animatedartworkdownloader/library-queue.json` and checkpoints progress after each album. If the process stops during a sync, it resumes from the saved queue on restart. Once the queue has been processed, it is deleted; queues older than seven days or incompatible with the current library and artwork settings are discarded and rebuilt with a fresh scan.
 
 ## Development
 
